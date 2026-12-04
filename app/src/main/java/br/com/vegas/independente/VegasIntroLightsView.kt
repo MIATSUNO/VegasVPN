@@ -144,4 +144,63 @@ class VegasIntroLightsView @JvmOverloads constructor(
     private fun drawLight(canvas: Canvas, x: Float, y: Float, radius: Float, inner: Int, outer: Int) {
         lightPaint.shader = RadialGradient(x, y, radius, intArrayOf(inner, outer), null, Shader.TileMode.CLAMP)
         canvas.drawCircle(x, y, radius, lightPaint)
-  
+        lightPaint.shader = null
+    }
+
+    private fun updateAnimationState() {
+        val shouldAnimate = isAttachedToWindow && isShown && windowVisibility == VISIBLE && !motionIsReduced()
+        if (shouldAnimate) startAnimation() else stopAnimation()
+    }
+
+    private fun startAnimation() {
+        if (animator?.isRunning == true) return
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 28_000L
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                progress = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun stopAnimation() {
+        animator?.cancel()
+        animator = null
+    }
+
+    private fun motionIsReduced(): Boolean {
+        return try {
+            val resolver = context.contentResolver
+            val animatorScale = Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+            val transitionScale = Settings.Global.getFloat(resolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+            animatorScale <= 0f || transitionScale <= 0f ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled())
+        } catch (_: Exception) {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ValueAnimator.areAnimatorsEnabled()
+        }
+    }
+
+    private fun registerMotionObserver() {
+        if (observer != null) return
+        val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                updateAnimationState()
+            }
+        }
+        observer = contentObserver
+        context.contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, contentObserver
+        )
+        context.contentResolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.TRANSITION_ANIMATION_SCALE), false, contentObserver
+        )
+    }
+
+    private fun unregisterMotionObserver() {
+        observer?.let { context.contentResolver.unregisterContentObserver(it) }
+        observer = null
+    }
+}
