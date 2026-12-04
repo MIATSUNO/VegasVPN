@@ -40,5 +40,6 @@ dependencies {
     // Tor Project's published Onionmasq Android engine; snapshot metadata currently resolves to
     // 1.10.0Beta-20261202.162905-13. Never download/bundle a local copy in this worktree.
     implementation("org.torproject.snapshots:onionmasq:1.10.0Beta-SNAPSHOT")
+    implementation("androidx.lifecycle:lifecycle-livedata:2.8.7")
     testImplementation("junit:junit:4.13.2")
 }
