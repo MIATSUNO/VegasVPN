@@ -92,7 +92,7 @@ internal class TorVpnService : VpnService() {
             boundToOnionmasq = true
             OnionMasq.setCountryCode(null) // Tor Project's default/random exit selection.
         } catch (error: Throwable) {
-            Log.e(TAG, "Onionmasq initialization/binding failed", error)
+            Log.e(TAG, "Onionmasq initialization/binding failed; details omitted from logs")
             unbindFromOnionmasq()
             stopping.set(true)
             TorVpnState.setFailed("Falha ao inicializar Onionmasq: ${error.message ?: error.javaClass.simpleName}")
@@ -174,7 +174,7 @@ internal class TorVpnService : VpnService() {
         } catch (error: Throwable) {
             tun?.runCatching { close() }
             if (!stopping.get()) {
-                Log.e(TAG, "Tor tunnel failed", error)
+                Log.e(TAG, "Tor tunnel failed; details omitted from logs")
                 fail("Falha no túnel Tor: ${error.message ?: error.javaClass.simpleName}")
             }
         }
@@ -199,7 +199,7 @@ internal class TorVpnService : VpnService() {
             try {
                 if (boundToOnionmasq) OnionMasq.stop()
             } catch (error: Throwable) {
-                Log.w(TAG, "Onionmasq stop raised an error", error)
+                Log.w(TAG, "Onionmasq stop raised an error; details omitted from logs")
             } finally {
                 unbindFromOnionmasq()
                 mainHandler.post {
@@ -223,7 +223,7 @@ internal class TorVpnService : VpnService() {
             try {
                 OnionMasq.unbindVPNService()
             } catch (error: Throwable) {
-                Log.w(TAG, "Onionmasq unbind failed", error)
+                Log.w(TAG, "Onionmasq unbind failed; details omitted from logs")
             } finally {
                 boundToOnionmasq = false
             }
@@ -245,7 +245,7 @@ internal class TorVpnService : VpnService() {
             try {
                 if (boundToOnionmasq) OnionMasq.stop()
             } catch (error: Throwable) {
-                Log.w(TAG, "Cleanup after service destruction failed", error)
+                Log.w(TAG, "Cleanup after service destruction failed; details omitted from logs")
             } finally {
                 unbindFromOnionmasq()
                 TorVpnState.setDisconnected()
@@ -288,6 +288,6 @@ internal class TorVpnService : VpnService() {
     private fun updateNotification(text: String) {
         runCatching {
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, makeNotification(text))
-        }.onFailure { Log.w(TAG, "Could not update VPN notification", it) }
+        }.onFailure { Log.w(TAG, "Could not update VPN notification; details omitted from logs") }
     }
 }

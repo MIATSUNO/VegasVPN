@@ -99,7 +99,7 @@ internal object TorVpnState {
 
     fun setStopping() = set(Phase.STOPPING, "")
     fun setDisconnected() = set(Phase.DISCONNECTED, "")
-    fun setFailed(message: String) = set(Phase.FAILED, message.take(180))
+    fun setFailed(message: String) = set(Phase.FAILED, sanitizeDiagnosticText(message).take(180))
 
     /** Warns only; it never claims the cause, declares failure, or stops the service. */
     fun warnIfNoProgress(nowNanos: Long = System.nanoTime()): Boolean = update {
