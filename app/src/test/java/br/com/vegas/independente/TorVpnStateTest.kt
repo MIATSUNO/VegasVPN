@@ -102,6 +102,20 @@ class TorVpnStateTest {
     }
 
     @Test
+    fun failureDetailsAreSanitizedBeforeUiExposure() {
+        TorVpnState.setDisconnected()
+        TorVpnState.setFailed("Falha ao conectar https://203.0.113.8/bridge relay.example.org")
+
+        val text = TorVpnState.statusText
+        assertFalse(text.contains("203.0.113.8"))
+        assertFalse(text.contains("relay.example.org"))
+        assertFalse(text.contains("/bridge"))
+        assertTrue(text.contains("[endereço redigido]"))
+        assertTrue(text.contains("[host redigido]"))
+        TorVpnState.setDisconnected()
+    }
+
+    @Test
     fun connectedStateDoesNotRegressOnLateNonReadyEvent() {
         TorVpnState.setDisconnected()
         TorVpnState.setStarting(atNanos = 1L)
