@@ -205,4 +205,198 @@ class MainActivity : Activity() {
  }
 
  botao.setOnClickListener {
- texto.remove
+ texto.removeCallbacks(digitacao)
+ prefs.edit().putBoolean("concluida", true).apply()
+ (tela.parent as? android.view.ViewGroup)?.removeView(tela)
+ }
+
+ texto.postDelayed(digitacao, 1200)
+}
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        val retained = lastNonConfigurationInstance as? VpnGateCatalog.Server
+        selectedServer = retained?.takeIf {
+            ServerCardText.mayRetain(GateVpn.isActive(), FixtureVpn.isActive(),
+                CatalogRepository.results()?.any { row -> row === it } == true)
+        }
+        awaitingConsent = savedInstanceState?.getBoolean("awaitingConsent") ?: false
+        awaitingGateConsent = savedInstanceState?.getBoolean("awaitingGateConsent") ?: false
+        findViewById<Button>(R.id.nav_home).setOnClickListener { navigate(0) }
+        findViewById<Button>(R.id.nav_servers).setOnClickListener { navigate(1) }
+        findViewById<Button>(R.id.nav_settings).setOnClickListener { navigate(2) }
+        findViewById<Button>(R.id.menu_button).setOnClickListener { navigate(2) }
+        findViewById<android.view.View>(R.id.server_card).setOnClickListener { navigate(1) }
+        findViewById<Button>(R.id.system_vpn).setOnClickListener {
+            try { startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }
+            catch (_: android.content.ActivityNotFoundException) {
+                AlertDialog.Builder(this).setMessage("Configurações VPN indisponíveis neste aparelho.").setPositiveButton("OK", null).show()
+            }
+        }
+        navigate(savedInstanceState?.getInt("currentPage") ?: 0)
+        findViewById<Button>(R.id.connect_button).setOnClickListener {
+            if (GateVpn.isActive()) GateVpn.disconnect()
+            else if (FixtureVpn.isActive()) FixtureVpn.disconnect(applicationContext)
+            else {
+                val selected = selectedServer
+                if (selected == null || !GateVpn.eligible(selected)) {
+                    selectedServer = null
+                    renderVpn()
+                    navigate(1)
+                } else showGate(selected)
+            }
+        }
+        findViewById<Button>(R.id.refresh_catalog).setOnClickListener {
+            AlertDialog.Builder(this).setTitle(R.string.catalog_consent_title)
+                .setMessage(R.string.catalog_consent_message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.catalog_consent_yes) { _, _ -> CatalogRepository.refresh(applicationContext) }.show()
+         }
+
+ mostrarIntroducao()
+ }
+
+ override fun onStart() {
+        super.onStart()
+        CatalogRepository.addListener(listener)
+        FixtureVpn.add(vpnListener)
+        GateVpn.add(gateListener)
+        renderVpn()
+        renderCatalog()
+    }
+    override fun onStop() {
+        CatalogRepository.removeListener(listener)
+        FixtureVpn.remove(vpnListener)
+        GateVpn.remove(gateListener)
+        super.onStop()
+    }
+    @Suppress("DEPRECATION")
+    override fun onRetainNonConfigurationInstance(): Any? {
+        val selected = selectedServer ?: return null
+        return selected.takeIf {
+            ServerCardText.mayRetain(GateVpn.isActive(), FixtureVpn.isActive(),
+                CatalogRepository.results()?.any { row -> row === it } == true)
+        }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("currentPage", currentPage)
+        outState.putBoolean("awaitingConsent", awaitingConsent)
+        outState.putBoolean("awaitingGateConsent", awaitingGateConsent)
+        super.onSaveInstanceState(outState)
+    }
+    private fun renderCatalog() {
+        val state = CatalogRepository.state(this)
+        if (selectedServer != null && CatalogRepository.results()?.none { it === selectedServer } != false && !GateVpn.isActive()) {
+            selectedServer = null
+            renderVpn()
+        }
+        val status = findViewById<TextView>(R.id.catalog_status)
+        val container = findViewById<LinearLayout>(R.id.server_list)
+        findViewById<Button>(R.id.refresh_catalog).isEnabled = state != CatalogState.Status.LOADING
+        container.removeAllViews()
+        when (state) {
+            CatalogState.Status.IDLE -> status.setText(R.string.catalog_initial)
+            CatalogState.Status.LOADING -> status.setText(R.string.catalog_loading)
+            CatalogState.Status.FAILED -> status.setText(R.string.catalog_error)
+            CatalogState.Status.INTERRUPTED -> status.setText(R.string.catalog_interrupted)
+            CatalogState.Status.SUCCEEDED -> {
+                val rows = CatalogRepository.results()
+                if (rows == null) status.setText(R.string.catalog_previous_success)
+                else {
+                    val time = DateFormat.getDateTimeInstance().format(Date(CatalogRepository.resultTime()))
+                    status.text = getString(R.string.catalog_loaded, rows.size, time)
+                    if (rows.isEmpty()) addServerLine(container, getString(R.string.catalog_empty))
+                    rows.forEach { server ->
+                        val note = when (server.inspection) {
+                            ProfileInspection.Summary.UNREADABLE -> getString(R.string.profile_unreadable)
+                            ProfileInspection.Summary.NO_EXPLICIT_SERVER_CHECK -> getString(R.string.profile_no_check)
+                            ProfileInspection.Summary.HAS_SERVER_CHECK -> getString(R.string.profile_has_check)
+                        }
+                        val preflightFinding = server.screeningReasons.any {
+                            it != VpnGateProfileValidator.Reason.ENGINE_UNAVAILABLE &&
+                                it != VpnGateProfileValidator.Reason.SERVER_ROLE_NOT_SPECIFIED &&
+                                it != VpnGateProfileValidator.Reason.CA_NOT_INDEPENDENTLY_TRUSTED &&
+                                it != VpnGateProfileValidator.Reason.RELAY_IDENTITY_UNVERIFIED
+                        }
+                        val screeningNote = getString(if (preflightFinding) R.string.profile_screening_incompatible else R.string.profile_screening_no_finding)
+                        val row = getString(R.string.catalog_row,
+                            server.country, server.code, server.address, server.operator, server.logging, server.ping, server.speed) + "\n" + note + "\n" + screeningNote
+                        val card = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = if (GateVpn.isConnected()) connectedCardDrawable() else getDrawable(R.drawable.card)
+                            val inset = (16 * resources.displayMetrics.density).toInt()
+                            setPadding(inset, inset / 2, inset, inset)
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { topMargin = inset }
+                        }
+                        container.addView(card)
+                        addServerLine(card, row)
+                        val select = Button(this)
+                        val policyCompatible = CatalogRepository.passedPolicy(server)
+                        val eligible = GateVpn.canLaunch() && !GateVpn.isActive() && !FixtureVpn.isActive() && policyCompatible
+                        select.text = "Ver observações da triagem"
+                        select.setOnClickListener {
+                            val reasons = server.screeningReasons.filter { it != VpnGateProfileValidator.Reason.ENGINE_UNAVAILABLE }.map { reasonDescription(it) }.sorted().joinToString("\n• ", prefix = "• ")
+                            AlertDialog.Builder(this).setTitle("Servidor ${server.address}")
+                                .setMessage("Observações da triagem inicial:\n\n$reasons\n\nA política experimental também verifica a CA, o nome e as cifras. A consulta não estabelece a identidade individual do relay. Esta tela não inicia uma conexão.")
+                                .setPositiveButton("Entendi", null).show()
+                        }
+                        select.isAllCaps = false
+                        select.setTextColor(getColor(R.color.petrol))
+                        select.background = getDrawable(R.drawable.button_secondary)
+                        select.minHeight = (48 * resources.displayMetrics.density).toInt()
+                        card.addView(select, LinearLayout.LayoutParams(-1, -2))
+                        if (BuildConfig.DEBUG) {
+                            val gate = Button(this)
+                            gate.text = when {
+                                GateVpn.isActive() || FixtureVpn.isActive() -> "Encerre a sessão para selecionar"
+                                !GateVpn.canLaunch() -> "Teste indisponível neste aparelho"
+                                !policyCompatible -> "Perfil incompatível para teste"
+                                else -> "Selecionar servidor"
+                            }
+                            gate.isEnabled = eligible
+                            gate.setOnClickListener { selectedServer = server; renderVpn(); navigate(0) }
+                            gate.isAllCaps = false
+                            gate.background = getDrawable(R.drawable.button_primary)
+                            gate.setTextColor(getColorStateList(R.color.button_text))
+                            gate.minHeight = (48 * resources.displayMetrics.density).toInt()
+                            card.addView(gate, LinearLayout.LayoutParams(-1, -2).apply {
+                                topMargin = (8 * resources.displayMetrics.density).toInt()
+                            })
+                        }
+                    }
+                }
+            }
+            else -> status.setText(R.string.catalog_initial)
+        }
+        applyUiTheme()
+    }
+    private fun reasonDescription(reason: VpnGateProfileValidator.Reason): String = when (reason) {
+        VpnGateProfileValidator.Reason.INVALID_ENCODING -> "Perfil ausente ou codificação inválida."
+        VpnGateProfileValidator.Reason.TOO_LARGE -> "Perfil excede os limites."
+        VpnGateProfileValidator.Reason.INVALID_TEXT -> "Texto contém caracteres ou codificação inválidos."
+        VpnGateProfileValidator.Reason.BAD_SYNTAX -> "Sintaxe ou bloco inválido."
+        VpnGateProfileValidator.Reason.UNSUPPORTED_DIRECTIVE -> "Diretiva não permitida pela triagem restritiva."
+        VpnGateProfileValidator.Reason.DUPLICATE_DIRECTIVE -> "Diretiva ou bloco duplicado."
+        VpnGateProfileValidator.Reason.MISSING_FIELD -> "Campos essenciais ou credenciais inline ausentes."
+        VpnGateProfileValidator.Reason.ENDPOINT_MISMATCH -> "Endereço do perfil difere do servidor selecionado."
+        VpnGateProfileValidator.Reason.INVALID_CA -> "Certificado CA inválido ou não é CA."
+        VpnGateProfileValidator.Reason.INVALID_CLIENT_CERT -> "Certificado de cliente inválido."
+        VpnGateProfileValidator.Reason.INVALID_CLIENT_KEY -> "Chave RSA de cliente inválida ou incompatível."
+        VpnGateProfileValidator.Reason.CLIENT_KEY_MISMATCH -> "Chave e certificado de cliente não correspondem."
+        VpnGateProfileValidator.Reason.CA_NOT_INDEPENDENTLY_TRUSTED -> "CA do perfil não possui âncora de confiança independente."
+        VpnGateProfileValidator.Reason.RELAY_IDENTITY_UNVERIFIED -> "Identidade específica do relay não foi estabelecida independentemente."
+        VpnGateProfileValidator.Reason.SERVER_ROLE_NOT_SPECIFIED -> "Perfil não exige explicitamente certificado com função de servidor."
+        VpnGateProfileValidator.Reason.ENGINE_UNAVAILABLE -> "Triagem histórica não autoriza conexões por si só."
+    }
+    private fun addServerLine(container: LinearLayout, text: String) {
+        val item = TextView(this)
+        item.text = text
+        item.textSize = 15f
+        item.setTextColor(getColor(R.color.petrol_dark))
+        val padding = (12 * resources.displayMetrics.density).toInt()
+        item.setPadding(0, padding, 0, padding)
+        container.addView(item)
+    }
+}
