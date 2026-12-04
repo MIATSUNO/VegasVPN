@@ -35,7 +35,7 @@ object GateVpn : SessionVpnStatus.Listener {
     fun isConnected() = lifecycle.phase() == GateSession.Phase.CONNECTED
     fun canLaunch() = BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 26
     fun eligible(row: VpnGateCatalog.Server): Boolean = BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 26 &&
-        !FixtureVpn.isActive() && !isActive() && CatalogRepository.results()?.any { it === row } == true &&
+        !FixtureVpn.isActive() && !TorVpnState.isActive && !isActive() && CatalogRepository.results()?.any { it === row } == true &&
         ExperimentalGatePolicy.validate(BuildConfig.DEBUG, row.encodedProfile, row.address) != null
     fun prepare(row: VpnGateCatalog.Server): String {
         requireMain(); check(eligible(row))

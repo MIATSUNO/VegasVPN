@@ -41,7 +41,7 @@ class MainActivity : Activity() {
         applyUiTheme()
     }
     private val gateListener: () -> Unit = { runOnUiThread { renderVpn(); renderCatalog() } }
-    private val torListener: () -> Unit = { runOnUiThread { renderTor() } }
+    private val torListener: () -> Unit = { runOnUiThread { renderTor(); renderVpn(); renderCatalog() } }
     private var awaitingTorConsent = false
 
     private fun renderTor() {
@@ -75,6 +75,10 @@ class MainActivity : Activity() {
                 .setPositiveButton(R.string.understood, null).show()
             return
         }
+        if (GateVpn.isActive() || FixtureVpn.isActive()) {
+            AlertDialog.Builder(this).setMessage("Encerre a outra sessão VPN antes de iniciar o Tor.").setPositiveButton(R.string.understood, null).show()
+            return
+        }
         AlertDialog.Builder(this).setTitle(R.string.tor_start_title)
             .setMessage(R.string.tor_start_warning)
             .setNegativeButton(R.string.cancel, null)
@@ -94,10 +98,12 @@ class MainActivity : Activity() {
     }
 
     private fun startTorAfterConsent() {
-        // Android only permits one active VpnService. Stop this app's other engine after explicit
-        // user confirmation; never relabel or silently resume it as Tor.
-        if (GateVpn.isActive()) GateVpn.disconnect()
-        if (FixtureVpn.isActive()) FixtureVpn.disconnect(applicationContext)
+        // Do not race another service shutdown: wait for a confirmed inactive state.
+        if (GateVpn.isActive() || FixtureVpn.isActive() || TorVpnState.isActive) {
+            AlertDialog.Builder(this).setMessage("Encerre a outra sessão VPN antes de iniciar o Tor.").setPositiveButton(R.string.understood, null).show()
+            return
+        }
+        TorVpnState.setStarting()
         val intent = android.content.Intent(this, TorVpnService::class.java)
             .setAction(TorVpnService.ACTION_START)
         try {
@@ -234,7 +240,11 @@ class MainActivity : Activity() {
         if (requestCode == 92) requestVpnConsent()
     }
     private fun renderVpn() {
-        findViewById<TextView>(R.id.vpn_status).text = if (FixtureVpn.isActive()) "Teste local: ${FixtureVpn.state}" else GateVpn.state
+        findViewById<TextView>(R.id.vpn_status).text = when {
+            TorVpnState.isActive -> "Tor: ${TorVpnState.statusText}"
+            FixtureVpn.isActive() -> "Teste local: ${FixtureVpn.state}"
+            else -> GateVpn.state
+        }
         val gateActive = GateVpn.isActive()
         val fixtureActive = FixtureVpn.isActive()
 
@@ -244,8 +254,8 @@ class MainActivity : Activity() {
         findViewById<android.view.View>(R.id.server_card).contentDescription = "Servidor: $serverText"
         findViewById<Button>(R.id.connect_button).apply {
             isEnabled = true
-            text = if (GateVpn.isActive() || FixtureVpn.isActive()) "⏻\nDESCONECTAR" else "⏻\nCONECTAR"
-            contentDescription = if (GateVpn.isActive() || FixtureVpn.isActive()) "Desconectar sessão VPN" else "Conectar VPN experimental"
+            text = if (GateVpn.isActive() || FixtureVpn.isActive() || TorVpnState.isActive) "⏻\nDESCONECTAR" else "⏻\nCONECTAR"
+            contentDescription = if (GateVpn.isActive() || FixtureVpn.isActive() || TorVpnState.isActive) "Desconectar sessão VPN" else "Conectar VPN experimental"
         }
         applyUiTheme()
     }
@@ -348,7 +358,8 @@ class MainActivity : Activity() {
         }
         navigate(savedInstanceState?.getInt("currentPage") ?: 0)
         findViewById<Button>(R.id.connect_button).setOnClickListener {
-            if (GateVpn.isActive()) GateVpn.disconnect()
+            if (TorVpnState.isActive) stopTorService()
+            else if (GateVpn.isActive()) GateVpn.disconnect()
             else if (FixtureVpn.isActive()) FixtureVpn.disconnect(applicationContext)
             else {
                 val selected = selectedServer
@@ -451,7 +462,7 @@ class MainActivity : Activity() {
                         addServerLine(card, row)
                         val select = Button(this)
                         val policyCompatible = CatalogRepository.passedPolicy(server)
-                        val eligible = GateVpn.canLaunch() && !GateVpn.isActive() && !FixtureVpn.isActive() && policyCompatible
+                        val eligible = GateVpn.canLaunch() && !GateVpn.isActive() && !FixtureVpn.isActive() && !TorVpnState.isActive && policyCompatible
                         select.text = "Ver observações da triagem"
                         select.setOnClickListener {
                             val reasons = server.screeningReasons.filter { it != VpnGateProfileValidator.Reason.ENGINE_UNAVAILABLE }.map { reasonDescription(it) }.sorted().joinToString("\n• ", prefix = "• ")
@@ -467,7 +478,7 @@ class MainActivity : Activity() {
                         if (BuildConfig.DEBUG) {
                             val gate = Button(this)
                             gate.text = when {
-                                GateVpn.isActive() || FixtureVpn.isActive() -> "Encerre a sessão para selecionar"
+                                GateVpn.isActive() || FixtureVpn.isActive() || TorVpnState.isActive -> "Encerre a sessão para selecionar"
                                 !GateVpn.canLaunch() -> "Teste indisponível neste aparelho"
                                 !policyCompatible -> "Perfil incompatível para teste"
                                 else -> "Selecionar servidor"
