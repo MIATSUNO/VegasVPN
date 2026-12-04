@@ -32,6 +32,7 @@ object GateVpn : SessionVpnStatus.Listener {
     fun remove(listener: () -> Unit) { requireMain(); observers.remove(listener) }
     private fun publish(s: String) { state=s; observers.toList().forEach { it() } }
     fun isActive() = lifecycle.phase() != GateSession.Phase.IDLE
+    fun isConnected() = lifecycle.phase() == GateSession.Phase.CONNECTED
     fun canLaunch() = BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 26
     fun eligible(row: VpnGateCatalog.Server): Boolean = BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 26 &&
         !FixtureVpn.isActive() && !isActive() && CatalogRepository.results()?.any { it === row } == true &&
