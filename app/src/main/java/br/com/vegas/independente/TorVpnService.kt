@@ -34,6 +34,7 @@ internal class TorVpnService : VpnService() {
         private const val TAG = "VegasTorVpn"
         private const val CHANNEL_ID = "tor_vpn_experimental"
         private const val NOTIFICATION_ID = 7301
+        private const val NO_PROGRESS_CHECK_INTERVAL_MS = 15_000L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -43,13 +44,34 @@ internal class TorVpnService : VpnService() {
     private var observerRegistered = false
     private var connectivityHandler: ConnectivityHandler? = null
     private val binder: IBinder = TorVpnServiceBinder(WeakReference(this))
+    private val noProgressWatchdog = object : Runnable {
+        override fun run() {
+            if (stopping.get() || TorVpnState.phase == TorVpnState.Phase.CONNECTED) return
+            if (TorVpnState.warnIfNoProgress()) {
+                // The status may contain Tor's event diagnostics; do not copy it into logcat.
+                Log.w(TAG, "Tor bootstrap has not progressed; diagnostic details omitted from logs")
+                updateNotification(TorVpnState.statusText)
+            }
+            if (!stopping.get() && TorVpnState.phase != TorVpnState.Phase.CONNECTED) {
+                mainHandler.postDelayed(this, NO_PROGRESS_CHECK_INTERVAL_MS)
+            }
+        }
+    }
     private val eventObserver = Observer<OnionmasqEvent> { event ->
         when (event) {
             is BootstrapEvent -> {
+                if (stopping.get()) return@Observer
+                // Keep raw bootstrap/blockage text out of logcat: event details can include
+                // network endpoints or other diagnostic data. The state layer sanitizes UI text.
+                Log.i(TAG, "Tor bootstrap event: ${event.bootstrapPercent}%")
                 if (event.isReadyForTraffic && event.bootstrapPercent == 100) {
                     TorVpnState.setConnected()
                 } else {
-                    TorVpnState.setBootstrapping(event.bootstrapPercent, event.bootstrapStatus)
+                    TorVpnState.setBootstrapping(
+                        event.bootstrapPercent,
+                        event.bootstrapStatus,
+                        event.blockageMessage,
+                    )
                 }
                 updateNotification(TorVpnState.statusText)
             }
@@ -103,6 +125,8 @@ internal class TorVpnService : VpnService() {
             startForeground(NOTIFICATION_ID, makeNotification("Iniciando serviço VPN Tor…"))
             TorVpnState.setStarting()
             updateNotification(TorVpnState.statusText)
+            mainHandler.removeCallbacks(noProgressWatchdog)
+            mainHandler.postDelayed(noProgressWatchdog, NO_PROGRESS_CHECK_INTERVAL_MS)
             if (!boundToOnionmasq) error("Onionmasq não foi inicializado")
             if (connectivityHandler?.isPrivateDnsEnforced() == true) {
                 error("DNS privado do Android está forçado e não pode ser encaminhado com segurança.")
@@ -136,6 +160,7 @@ internal class TorVpnService : VpnService() {
             // when manual bridges are configured. The UI discloses this behavior.
             if (!bridgeLines.isNullOrBlank()) builder.addDisallowedApplication(packageName)
             tun = builder.establish() ?: error("Android não criou a interface TUN")
+            Log.i(TAG, "Android TUN established; transferring descriptor to Onionmasq; Tor readiness is still pending")
             val detachedFd = tun.detachFd()
             tun.close()
             tun = null
@@ -167,6 +192,7 @@ internal class TorVpnService : VpnService() {
 
     private fun shutdown(failure: String?) {
         if (!stopping.compareAndSet(false, true)) return
+        mainHandler.removeCallbacks(noProgressWatchdog)
         if (failure == null) TorVpnState.setStopping() else TorVpnState.setFailed(failure)
         removeEventObserver()
         Thread({
@@ -212,6 +238,7 @@ internal class TorVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(noProgressWatchdog)
         if (!stopping.get()) {
             stopping.set(true)
             removeEventObserver()
