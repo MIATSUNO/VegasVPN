@@ -15,5 +15,15 @@ class VegasApp : Application() {
         // A legacy temporary profile may be user-owned; do not delete it blindly.
         FixtureVpn.init()
         GateVpn.init()
+        // Initialize the real Tor engine once per process. Failure is visible and fail-closed;
+        // the app's unrelated catalog/features remain available without pretending Tor works.
+        try {
+            org.torproject.onionmasq.OnionMasq.init(this)
+            TorVpnState.markEngineInitialized(true)
+        } catch (error: Throwable) {
+            TorVpnState.markEngineInitialized(false)
+            TorVpnState.setFailed("Onionmasq indisponível: ${error.message ?: error.javaClass.simpleName}")
+            android.util.Log.e("VegasVPN", "Onionmasq initialization failed", error)
+        }
     }
 }

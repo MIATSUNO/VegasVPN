@@ -87,7 +87,11 @@ public final class VpnGateCatalog {
             if (quoted) { if(c=='"') { if(i+1<line.length() && line.charAt(i+1)=='"') {b.append('"');i++;} else {quoted=false;closed=true;} } else b.append(c); }
             else if(c==',') {fields.add(b.toString());b.setLength(0);closed=false;}
             else if(c=='"' && b.length()==0 && !closed) quoted=true;
-            else {if(closed || c=='"') throw new IOException("CSV inválido"); b.append(c);}
+            // VPN Gate emits literal double-quotes inside some unquoted Message fields (for
+            // example: ...using "vpngate.dnc.ne.jp"). Keep those as data; only a quote at
+            // the beginning of a field opens a quoted field. Still reject text after a
+            // properly closed quoted field.
+            else {if(closed) throw new IOException("CSV inválido"); b.append(c);}
         }
         if(quoted) throw new IOException("CSV incompleto"); fields.add(b.toString()); return fields;
     }

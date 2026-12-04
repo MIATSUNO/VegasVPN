@@ -38,7 +38,7 @@ object FixtureVpn : VpnStatus.StateListener {
     } catch (_: Exception) { false }
     fun consent(ctx: Context): Intent? = VpnService.prepare(ctx)
     fun connect(ctx: Context) {
-        check(BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 26 && !active && available(ctx))
+        check(BuildConfig.DEBUG && Build.VERSION.SDK_INT >= 26 && !active && !TorVpnState.isActive && !GateVpn.isActive() && available(ctx))
         check(VpnService.prepare(ctx) == null) { "Consentimento VPN ausente" }
         val p = VpnProfile("Vegas fixture local — TESTE")
         p.mAuthenticationType = VpnProfile.TYPE_CERTIFICATES

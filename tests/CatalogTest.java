@@ -23,6 +23,11 @@ public class CatalogTest {
     check(VpnGateCatalog.parse(H+R.replace("ignored",plausible64).replace("1.2.3.4","1.2.3.5")+"*\n").get(0).screeningReasons.contains(br.com.vegas.independente.VpnGateProfileValidator.Reason.ENDPOINT_MISMATCH));
     String encoded = java.util.Base64.getEncoder().encodeToString("remote-cert-tls server\n".getBytes(StandardCharsets.UTF_8));
     check(VpnGateCatalog.parse(H+R.replace("ignored",encoded)+"*\n").get(0).inspection == br.com.vegas.independente.ProfileInspection.Summary.NO_EXPLICIT_SERVER_CHECK);
+    String liveStyleHeader="#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64";
+    String liveStyleRow="host,1.2.3.4,100,10,1234,Japan,JP,0,1,2,3,2weeks,Volunteer Inc,Use \"vpngate.dnc.ne.jp\" for connections,ignored";
+    var liveStyle=VpnGateCatalog.parse("*vpn_servers\n"+liveStyleHeader+"\n"+liveStyleRow+"\n*\n");
+    check(liveStyle.size()==1); check(liveStyle.get(0).address.equals("1.2.3.4"));
+    check(liveStyle.get(0).operator.equals("Volunteer Inc")); check(liveStyle.get(0).speed.equals("1234"));
     String missingHeader = H.replace(",OpenVPN_ConfigData_Base64", "");
     check(VpnGateCatalog.parse(missingHeader+R.replace(",ignored", "")+"*\n").get(0).inspection == br.com.vegas.independente.ProfileInspection.Summary.UNREADABLE);
     check(VpnGateCatalog.parse(H+R.replace("1.2.3.4","999.2.3.4")+"*\n").isEmpty());
