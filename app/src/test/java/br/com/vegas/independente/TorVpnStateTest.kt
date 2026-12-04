@@ -32,7 +32,8 @@ class TorVpnStateTest {
         TorVpnState.setBootstrapping(0, "Ainda conectando", atNanos = 55_000_000_000L)
         assertFalse(TorVpnState.warnIfNoProgress(nowNanos = 60_999_999_999L))
         assertTrue(TorVpnState.warnIfNoProgress(nowNanos = 61_000_000_000L))
-        assertTrue(TorVpnState.statusText.contains("sem avanço desde 0%"))
+        assertTrue(TorVpnState.statusText.contains("sem avanço"))
+        assertFalse(TorVpnState.statusText.contains("%"))
         assertTrue(TorVpnState.statusText.contains("Tor ainda não está pronto"))
         assertEquals(TorVpnState.Phase.BOOTSTRAPPING, TorVpnState.phase)
 
@@ -43,7 +44,8 @@ class TorVpnStateTest {
         assertEquals(TorVpnState.Phase.BOOTSTRAPPING, TorVpnState.phase)
 
         TorVpnState.setBootstrapping(5, "Obtendo consenso", atNanos = 63_000_000_000L)
-        assertTrue(TorVpnState.statusText.startsWith("Bootstrap Tor: 5%"))
+        assertTrue(TorVpnState.statusText.startsWith("Conectando à rede Tor"))
+        assertFalse(TorVpnState.statusText.contains("%"))
         TorVpnState.setDisconnected()
     }
 
@@ -53,12 +55,13 @@ class TorVpnStateTest {
         TorVpnState.setStarting(atNanos = 1L)
         TorVpnState.setBootstrapping(
             percent = 0,
-            status = "Connecting to relay 198.51.100.7",
+            status = "Progress 5% connecting to relay 198.51.100.7",
             blockageMessage = "Cannot reach 203.0.113.8",
             atNanos = 2L,
         )
 
         val text = TorVpnState.statusText
+        assertFalse(text.contains("%"))
         assertTrue(text.contains("Bloqueio informado pelo Tor"))
         assertTrue(text.contains("Cannot reach [IP redigido]"))
         assertFalse(text.contains("198.51.100.7"))
@@ -124,7 +127,8 @@ class TorVpnStateTest {
         TorVpnState.setBootstrapping(0, "Conectando", atNanos = 2L)
 
         assertEquals(TorVpnState.Phase.CONNECTED, TorVpnState.phase)
-        assertTrue(TorVpnState.statusText.contains("bootstrap pronto (100%)"))
+        assertTrue(TorVpnState.statusText.contains("Tor está pronto"))
+        assertFalse(TorVpnState.statusText.contains("%"))
         TorVpnState.setDisconnected()
     }
 }

@@ -36,7 +36,7 @@ internal object TorVpnState {
                 Phase.DISCONNECTED -> "Desconectado"
                 Phase.STARTING -> detail.ifBlank { "Iniciando serviço VPN Tor…" }
                 Phase.BOOTSTRAPPING -> detail.ifBlank { "Conectando à rede Tor…" }
-                Phase.CONNECTED -> "Onionmasq informou bootstrap pronto (100%)."
+                Phase.CONNECTED -> "Onionmasq informou que o Tor está pronto."
                 Phase.STOPPING -> "Encerrando a sessão Tor…"
                 Phase.FAILED -> "Falha: ${detail.ifBlank { "não foi possível iniciar Tor" }}"
             }
@@ -82,7 +82,7 @@ internal object TorVpnState {
         detail = if (noProgressWarningShown) {
             noProgressWarning(lastBootstrapProgressAtNanos, atNanos)
         } else {
-            bootstrapDetail(boundedPercent)
+            bootstrapDetail()
         }
         true
     }
@@ -120,8 +120,8 @@ internal object TorVpnState {
     fun addListener(listener: () -> Unit) { listeners.add(listener) }
     fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
 
-    private fun bootstrapDetail(percent: Int): String = buildString {
-        append("Bootstrap Tor: $percent%")
+    private fun bootstrapDetail(): String = buildString {
+        append("Conectando à rede Tor")
         if (latestBootstrapStatus.isNotBlank()) append(" — $latestBootstrapStatus")
         if (latestBlockageMessage.isNotBlank()) append(" | Bloqueio informado pelo Tor: $latestBlockageMessage")
     }
@@ -129,7 +129,7 @@ internal object TorVpnState {
     private fun noProgressWarning(referenceNanos: Long, nowNanos: Long): String {
         val elapsedSeconds = (nowNanos - referenceNanos).coerceAtLeast(0L) / 1_000_000_000L
         val reason = if (phase == Phase.STARTING) "sem eventos de bootstrap" else
-            "sem avanço desde ${highestBootstrapPercent.coerceAtLeast(0)}%"
+            "sem avanço"
         val blocker = latestBlockageMessage.takeIf { it.isNotBlank() }
             ?.let { " Bloqueio reportado pelo Tor: $it." }.orEmpty()
         return "Aviso: bootstrap Tor $reason há ${elapsedSeconds}s. Isso não confirma falha nem conexão; " +
@@ -137,7 +137,8 @@ internal object TorVpnState {
     }
 
     private fun sanitizeDiagnosticText(value: String): String {
-        val cleaned = value.replace(Regex("[\\p{Cc}\\p{Cf}]"), " ")
+        val cleaned = value.replace(Regex("\\b\\d{1,3}\\s*%"), "")
+            .replace(Regex("[\\p{Cc}\\p{Cf}]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         return urlPattern.replace(cleaned, "[endereço redigido]")
