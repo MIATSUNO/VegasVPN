@@ -5,8 +5,12 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.app.AlertDialog
+import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.WeakHashMap
@@ -37,6 +41,107 @@ class MainActivity : Activity() {
         applyUiTheme()
     }
     private val gateListener: () -> Unit = { runOnUiThread { renderVpn(); renderCatalog() } }
+    private val torListener: () -> Unit = { runOnUiThread { renderTor() } }
+    private var awaitingTorConsent = false
+
+    private fun renderTor() {
+        val active = TorVpnState.isActive
+        val bridgeConfigured = getSharedPreferences("tor_vpn", MODE_PRIVATE)
+            .getString("manual_bridge_lines", null)?.isNotBlank() == true
+        val notice = buildString {
+            append(TorVpnAvailability.statusText)
+            append("\n\nEstado real: ")
+            append(TorVpnState.statusText)
+            if (bridgeConfigured) append("\n\nBridge manual configurada; o app Las Vegas será excluído do túnel para evitar loop.")
+        }
+        findViewById<TextView>(R.id.tor_engine_notice).text = notice
+        findViewById<Button>(R.id.tor_connect_button).apply {
+            isEnabled = TorVpnAvailability.canStart() || active
+            setText(if (active) R.string.tor_disconnect else R.string.tor_connect)
+            contentDescription = if (active) "Desconectar sessão Tor experimental" else TorVpnAvailability.statusText
+        }
+        findViewById<Button>(R.id.tor_bridge_button).isEnabled =
+            TorVpnAvailability.canStart() && !active
+    }
+
+    private fun onTorButtonClicked() {
+        if (TorVpnState.isActive) {
+            stopTorService()
+            return
+        }
+        if (!TorVpnAvailability.canStart()) {
+            AlertDialog.Builder(this).setTitle(R.string.tor_unavailable)
+                .setMessage(TorVpnState.statusText + "\n\n" + TorVpnAvailability.statusText)
+                .setPositiveButton(R.string.understood, null).show()
+            return
+        }
+        AlertDialog.Builder(this).setTitle(R.string.tor_start_title)
+            .setMessage(R.string.tor_start_warning)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.tor_start_confirm) { _, _ ->
+                try {
+                    val consentIntent = VpnService.prepare(this)
+                    if (consentIntent == null) startTorAfterConsent()
+                    else {
+                        awaitingTorConsent = true
+                        startActivityForResult(consentIntent, 94)
+                    }
+                } catch (error: Throwable) {
+                    TorVpnState.setFailed("Permissão VPN indisponível: ${error.message ?: error.javaClass.simpleName}")
+                    renderTor()
+                }
+            }.show()
+    }
+
+    private fun startTorAfterConsent() {
+        // Android only permits one active VpnService. Stop this app's other engine after explicit
+        // user confirmation; never relabel or silently resume it as Tor.
+        if (GateVpn.isActive()) GateVpn.disconnect()
+        if (FixtureVpn.isActive()) FixtureVpn.disconnect(applicationContext)
+        val intent = android.content.Intent(this, TorVpnService::class.java)
+            .setAction(TorVpnService.ACTION_START)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+            else startService(intent)
+        } catch (error: Throwable) {
+            TorVpnState.setFailed("${getString(R.string.tor_start_error)} ${error.message ?: error.javaClass.simpleName}")
+            AlertDialog.Builder(this).setMessage(TorVpnState.statusText)
+                .setPositiveButton(R.string.understood, null).show()
+        }
+        renderTor()
+        renderVpn()
+    }
+
+    private fun stopTorService() {
+        try {
+            startService(android.content.Intent(this, TorVpnService::class.java)
+                .setAction(TorVpnService.ACTION_STOP))
+        } catch (error: Throwable) {
+            stopService(android.content.Intent(this, TorVpnService::class.java))
+            TorVpnState.setFailed("Falha ao solicitar parada do Onionmasq: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private fun editTorBridges() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 4
+            gravity = android.view.Gravity.TOP
+            hint = getString(R.string.tor_bridge_hint)
+            setText(getSharedPreferences("tor_vpn", MODE_PRIVATE)
+                .getString("manual_bridge_lines", "") ?: "")
+        }
+        AlertDialog.Builder(this).setTitle(R.string.tor_bridge_title)
+            .setMessage(R.string.tor_bridge_hint)
+            .setView(input)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.tor_bridge_saved) { _, _ ->
+                getSharedPreferences("tor_vpn", MODE_PRIVATE).edit()
+                    .putString("manual_bridge_lines", input.text.toString().trim())
+                    .apply()
+                renderTor()
+            }.show()
+    }
 
     /** The neon state is driven only by the real VPN Gate engine, never by the demo fixture. */
     private fun applyUiTheme() {
@@ -52,11 +157,11 @@ class MainActivity : Activity() {
 
         val root = findViewById<android.view.ViewGroup>(R.id.app_root)
         fun recolor(view: android.view.View) {
-            if (view is TextView) {
+            if (view is TextView && view.id != R.id.tor_engine_notice) {
                 if (!originalTextColors.containsKey(view)) originalTextColors[view] = view.textColors
                 if (connected) view.setTextColor(green) else originalTextColors[view]?.let(view::setTextColor)
             }
-            if (view is Button) {
+            if (view is Button && view.id != R.id.tor_connect_button) {
                 if (!originalButtonTints.containsKey(view)) originalButtonTints[view] = view.backgroundTintList
                 view.backgroundTintList = if (connected && view.id != R.id.connect_button) ColorStateList.valueOf(black) else originalButtonTints[view]
             }
@@ -160,6 +265,10 @@ class MainActivity : Activity() {
             awaitingConsent = false
             if (resultCode == RESULT_OK) startFixture() else renderVpn()
         }
+        if (requestCode == 94 && awaitingTorConsent) {
+            awaitingTorConsent = false
+            if (resultCode == RESULT_OK) startTorAfterConsent() else renderTor()
+        }
     }
     
     private fun mostrarIntroducao() {
@@ -215,6 +324,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        awaitingTorConsent = savedInstanceState?.getBoolean("awaitingTorConsent") == true
+        renderTor()
         val retained = lastNonConfigurationInstance as? VpnGateCatalog.Server
         selectedServer = retained?.takeIf {
             ServerCardText.mayRetain(GateVpn.isActive(), FixtureVpn.isActive(),
@@ -227,6 +338,8 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.nav_settings).setOnClickListener { navigate(2) }
         findViewById<Button>(R.id.menu_button).setOnClickListener { navigate(2) }
         findViewById<android.view.View>(R.id.server_card).setOnClickListener { navigate(1) }
+        findViewById<Button>(R.id.tor_connect_button).setOnClickListener { onTorButtonClicked() }
+        findViewById<Button>(R.id.tor_bridge_button).setOnClickListener { editTorBridges() }
         findViewById<Button>(R.id.system_vpn).setOnClickListener {
             try { startActivity(android.content.Intent(android.provider.Settings.ACTION_VPN_SETTINGS)) }
             catch (_: android.content.ActivityNotFoundException) {
@@ -257,20 +370,23 @@ class MainActivity : Activity() {
  }
 
  override fun onStart() {
-        super.onStart()
-        CatalogRepository.addListener(listener)
-        FixtureVpn.add(vpnListener)
-        GateVpn.add(gateListener)
-        renderVpn()
-        renderCatalog()
-    }
-    override fun onStop() {
-        CatalogRepository.removeListener(listener)
-        FixtureVpn.remove(vpnListener)
-        GateVpn.remove(gateListener)
-        super.onStop()
-    }
-    @Suppress("DEPRECATION")
+     super.onStart()
+     CatalogRepository.addListener(listener)
+     FixtureVpn.add(vpnListener)
+     GateVpn.add(gateListener)
+     TorVpnState.addListener(torListener)
+     renderTor()
+     renderVpn()
+     renderCatalog()
+ }
+ override fun onStop() {
+     CatalogRepository.removeListener(listener)
+     FixtureVpn.remove(vpnListener)
+     GateVpn.remove(gateListener)
+     TorVpnState.removeListener(torListener)
+     super.onStop()
+ }
+
     override fun onRetainNonConfigurationInstance(): Any? {
         val selected = selectedServer ?: return null
         return selected.takeIf {
@@ -282,6 +398,7 @@ class MainActivity : Activity() {
         outState.putInt("currentPage", currentPage)
         outState.putBoolean("awaitingConsent", awaitingConsent)
         outState.putBoolean("awaitingGateConsent", awaitingGateConsent)
+        outState.putBoolean("awaitingTorConsent", awaitingTorConsent)
         super.onSaveInstanceState(outState)
     }
     private fun renderCatalog() {
