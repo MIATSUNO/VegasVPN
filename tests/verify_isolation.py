@@ -6,8 +6,13 @@ root = Path(__file__).resolve().parent.parent
 main = root / 'app/src/main'
 a = '{http://schemas.android.com/apk/res/android}'
 manifest = ET.parse(main / 'AndroidManifest.xml').getroot()
-assert [p.get(a+'name') for p in manifest.findall('uses-permission')] == ['android.permission.INTERNET']
-assert not manifest.findall('.//service')
+assert [p.get(a+'name') for p in manifest.findall('uses-permission')] == [
+    'android.permission.INTERNET',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
+]
+services = manifest.findall('.//service')
+assert len(services) == 1 and services[0].get(a+'name') == '.TorVpnService'
 for p in (root / 'app/src').rglob('*'):
     if p.is_file() and p.suffix in ('.kt', '.java', '.xml'):
         s = p.read_text(encoding='utf8')
