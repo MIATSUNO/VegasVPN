@@ -59,10 +59,10 @@ class VegasIntroLightsView @JvmOverloads constructor(
         val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.2f
-            color = Color.argb(78, Color.red(color), Color.green(color), Color.blue(color))
+            this.color = Color.argb(78, Color.red(color), Color.green(color), Color.blue(color))
         }
         val highlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(92, 255, 255, 255)
+            this.color = Color.argb(92, 255, 255, 255)
             style = Paint.Style.FILL
         }
         Bubble(
