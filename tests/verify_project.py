@@ -23,8 +23,12 @@ assert receiver.find("intent-filter/action[@%sname='android.appwidget.action.APP
 assert receiver.find("meta-data[@%sname='android.appwidget.provider']" % a) is not None
 layout = ET.parse(main / 'res/layout/activity_main.xml').getroot()
 connect = layout.find(".//Button[@%sid='@+id/connect_button']" % a)
+assert connect is not None
+# The control stays dynamically usable; the experimental Gate path must remain debug-only.
+gate = (main / 'java/br/com/vegas/independente/GateVpn.kt').read_text(encoding='utf8')
+assert 'fun canLaunch() = BuildConfig.DEBUG &&' in gate
+assert 'fun eligible(row: VpnGateCatalog.Server): Boolean = BuildConfig.DEBUG &&' in gate
 tor = layout.find(".//Switch[@%sid='@+id/tor_option']" % a)
-assert connect is not None and connect.get(a + 'enabled') == 'false'
 assert tor is None, 'Tor UI must not be included'
 servers = json.loads((main / 'assets/servers.json').read_text(encoding='utf8'))
 assert isinstance(servers, list)
@@ -35,8 +39,8 @@ assert 'setOnClickPendingIntent(R.id.widget_root, pending)' in widget
 assert 'Intent(context, MainActivity::class.java)' in widget
 assert 'FLAG_IMMUTABLE' in widget
 strings = ET.parse(main / 'res/values/strings.xml').getroot()
-assert strings.find("string[@name='widget_status']").text == 'VPN: consulte o aplicativo'
-assert 'separado do VPN Gate' in strings.find("string[@name='tor_heading']").text
+assert strings.find("string[@name='widget_status']").text == 'VPN: consulte no aplicativo'
+assert 'Modo separado da VPN' in strings.find("string[@name='tor_summary']").text
 assert 'não bloqueia o tráfego normal' in strings.find("string[@name='tor_summary']").text
 assert manifest.find(".//activity[@%sname='.WidgetConfigActivity']" % a) is not None
 info = ET.parse(main / 'res/xml/vegas_widget_info.xml').getroot()
@@ -63,5 +67,5 @@ assert manifest.find('application').get(a + 'name') == '.VegasApp'
 for density, size in [('mdpi',48),('hdpi',72),('xhdpi',96),('xxhdpi',144),('xxxhdpi',192)]:
     data = (main / f'res/drawable-{density}/vegas_launcher.png').read_bytes()
     assert data[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', data[16:24]) == (size, size)
-print('OK: disabled connection, no Tor UI, widget declaration and click wiring, icons')
+print('OK: debug-gated connection, no Tor UI, widget declaration and click wiring, icons')
 print('Note: static checks do not compile Kotlin, verify UI behavior, or run Android.')
